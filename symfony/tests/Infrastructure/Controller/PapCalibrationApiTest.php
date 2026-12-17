@@ -174,6 +174,93 @@ final class PapCalibrationApiTest extends WebTestCase
         self::assertStringContainsString('seuil ±5 %', $message);
     }
 
+    /** #89 C1.1 — écart +5,0011 % : échec, l'écart affiché distingue le dépassement du seuil. */
+    public function testFailureMessageShowsGapBeyondThresholdWithExtraDecimals(): void
+    {
+        $message = $this->failureMessageOf(fn () => $this->assertCalibrated('10500.11', $this->papReference('10000')));
+
+        self::assertStringContainsString('Calibrage hors seuil', $message);
+        self::assertStringContainsString('écart +5.001 %', $message);
+    }
+
+    /** #89 C1.2 — écart −5,0011 % : échec, l'écart affiché distingue le dépassement du seuil. */
+    public function testFailureMessageShowsGapBelowThresholdWithExtraDecimals(): void
+    {
+        $message = $this->failureMessageOf(fn () => $this->assertCalibrated('9499.89', $this->papReference('10000')));
+
+        self::assertStringContainsString('Calibrage hors seuil', $message);
+        self::assertStringContainsString('écart -5.001 %', $message);
+    }
+
+    /** #89 C1.3 — données réelles, PAP le plus récent à 30 000 : échec, écart à 2 décimales. */
+    public function testFailureMessageFarFromThresholdKeepsTwoDecimals(): void
+    {
+        $computed = $this->comparedValue($this->computeRealPermanent());
+        $latestYear = $this->latestRealPapYear();
+        $dir = $this->dataDirWithPapRows(
+            /**
+             * @param list<list<string>> $rows
+             *
+             * @return list<list<string>>
+             */
+            static function (array $rows) use ($latestYear): array {
+                return array_map(
+                    static fn (array $row): array => $row[0] === '140' && $row[1] === 'enseignant_1er_degre' && (int) $row[3] === $latestYear
+                        ? [$row[0], $row[1], '30000', ...\array_slice($row, 3)]
+                        : $row,
+                    $rows,
+                );
+            },
+        );
+
+        $message = $this->failureMessageOf(fn () => $this->assertCalibrated($computed, $this->latestPapReference($dir)));
+
+        self::assertMatchesRegularExpression('/écart [+-]\d+\.\d{2} %/', $message);
+    }
+
+    /** #89 C1.4 — écart +4,996 % (dans le seuil) : succès, affichage à 2 décimales inchangé. */
+    public function testSuccessReportKeepsTwoDecimalsWhenRoundedOnThreshold(): void
+    {
+        $reference = $this->papReference('10000');
+
+        $this->assertCalibrated('10499.60', $reference);
+
+        self::assertStringContainsString('écart +5.00 %', $this->report('10499.60', $reference));
+    }
+
+    /** #89 C1.5 — écart pile sur le seuil (inclusif) : succès, « écart +5.00 % ». */
+    public function testSuccessReportOnThresholdShowsTwoDecimals(): void
+    {
+        $reference = $this->papReference('10000');
+
+        $this->assertCalibrated('10500', $reference);
+
+        self::assertStringContainsString('écart +5.00 %', $this->report('10500', $reference));
+    }
+
+    /**
+     * #89 C1.6 — reproduction réelle de l'issue : copie complète des données avec une ligne
+     * PAP 44197 d'année la plus récente ; le contrôle réel échoue et l'écart affiché a plus
+     * de 2 décimales, strictement supérieur à 5 (valeur exacte non figée).
+     */
+    public function testRealControlFailureAtThresholdShowsGapBeyondThreshold(): void
+    {
+        $newerYear = $this->latestRealPapYear() + 1;
+        $dir = $this->fullDataCopyWithPapRows(static function (array $rows) use ($newerYear): array {
+            $rows[] = ['140', 'enseignant_1er_degre', '44197', (string) $newerYear, 'PAP' . $newerYear . '-ENSSCOL-P140', '50', 'https://example.org/pap' . $newerYear . '.pdf'];
+
+            return $rows;
+        });
+
+        $message = $this->failureMessageOf(fn () => $this->runCalibrationControl($dir));
+
+        self::assertStringContainsString('Calibrage hors seuil', $message);
+        self::assertSame(1, preg_match('/écart ([+-]\d+\.\d{3,}) %/', $message, $matches), $message);
+        $displayedGap = ltrim($matches[1] ?? '', '+');
+        self::assertIsNumeric($displayedGap);
+        self::assertTrue(bccomp($displayedGap, '5', self::SCALE) > 0, $message);
+    }
+
     /** #22 C2.4 — aucune ligne (140, enseignant_1er_degre) : échec explicite, pas de skip. */
     public function testCalibrationFailsWhenReferenceIsMissing(): void
     {
@@ -266,12 +353,37 @@ final class PapCalibrationApiTest extends WebTestCase
         return bcdiv(bcsub($computed, $pap, self::SCALE), $pap, self::SCALE);
     }
 
-    /** @param numeric-string $ratio */
+    /**
+     * Écart en % à 2 décimales ; hors seuil, si l'arrondi tombe sur ±5.00, des décimales
+     * sont ajoutées (jusqu'à 8, échelle 10 du ratio) pour montrer le dépassement (#89).
+     *
+     * @param numeric-string $ratio
+     */
     private function formatPercent(string $ratio): string
     {
-        $percent = bcround(bcmul($ratio, '100', self::SCALE), 2);
+        $exact = bcmul($ratio, '100', self::SCALE);
+        $threshold = bcmul(self::THRESHOLD, '100', self::SCALE);
+        $beyond = bccomp(ltrim($exact, '-'), $threshold, self::SCALE) > 0;
 
-        return (bccomp($percent, '0', 2) > 0 ? '+' : '') . $percent;
+        $decimals = 2;
+        $percent = bcround($exact, $decimals);
+        while ($beyond && $decimals < self::SCALE - 2 && bccomp(ltrim($percent, '-'), $threshold, self::SCALE) === 0) {
+            $percent = bcround($exact, ++$decimals);
+        }
+
+        return (bccomp($percent, '0', $decimals) > 0 ? '+' : '') . $percent;
+    }
+
+    /**
+     * Référence PAP synthétique (seul le coût compte pour l'écart).
+     *
+     * @param numeric-string $cost
+     *
+     * @return array{year: int, cost: numeric-string, document: string, page: string}
+     */
+    private function papReference(string $cost): array
+    {
+        return ['year' => 2025, 'cost' => $cost, 'document' => 'PAP2025-ENSSCOL-P140', 'page' => '50'];
     }
 
     /**

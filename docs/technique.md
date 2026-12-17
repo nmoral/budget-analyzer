@@ -1193,7 +1193,10 @@ de docblock « Issue #22 — C2 (end-to-end) ») déroule le contrôle réel
 6. écart = `(calculé − PAP) / PAP` en `bcmath` (échelle 10), seuil `0.05` **inclusif**.
 
 Hors seuil, l'assertion échoue avec le message « Calibrage hors seuil — … » (calculé, PAP et
-millésime, document et page, écart en %, seuil) ; en succès, la même ligne est affichée
+millésime, document et page, écart en %, seuil). L'écart s'affiche à 2 décimales ; en
+échec seulement, si cet arrondi vaut ±5.00 alors que l'écart dépasse le seuil, des
+décimales sont ajoutées (jusqu'à 8, échelle interne 10 du ratio) jusqu'à la première qui
+le distingue du seuil (ex. « écart +5.001 % ») (#89). En succès, la même ligne est affichée
 sur la sortie standard (`echo`, et non `STDERR`, qui perturbait Infection). L'absence de
 ligne (140, `enseignant_1er_degre`) fait **échouer** le test, jamais l'ignorer. La
 correspondance `PE_CN` ↔ (140, `enseignant_1er_degre`) est codée en dur dans le test.
