@@ -723,7 +723,9 @@ test associés.
 `symfony/tests/Infrastructure/Controller/PapCalibrationApiTest.php` : import des vraies
 données (`app:import`), `POST /api/scenarios` (`PE_CN`, 2026-01-01, volume 1), puis
 `GET /api/scenarios/{id}/result?horizons=permanent&views=BUDGETAIRE`. Le test échoue si
-l'écart sort de ±5 % (le message donne calculé, PAP, écart et seuil), ou si aucune ligne
+l'écart sort de ±5 % (le message donne calculé, PAP, écart et seuil ; l'écart, affiché à
+2 décimales, en reçoit davantage quand l'arrondi tomberait sur ±5,00 % alors que le seuil
+est dépassé, par ex. « +5.001 % »), ou si aucune ligne
 (140, `enseignant_1er_degre`) n'est présente dans `couts_pap.csv`. Il fait partie de la
 suite PHPUnit (`make qa-symfony`) ; pour le lancer seul :
 
